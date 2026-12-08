@@ -19,12 +19,12 @@ library(cppally)
 not_cran <- function(){
  nzchar(Sys.getenv("CI")) || identical(Sys.getenv("NOT_CRAN"), "true") 
 }
-cpp_source <- function(..., code, debug = FALSE, env = parent.frame()){
+cpp_source <- function(..., code, debug = FALSE, tzdb = FALSE, env = parent.frame()){
   preamble <- c("#include <cppally.hpp>", "using namespace cppally;")
   code <- paste(c(preamble, code), collapse = "\n")
   tryCatch(
     cppally::cpp_source(
-      debug = debug, env = env, code = code, ...), 
+      debug = debug, tzdb = tzdb, env = env, code = code, ...), 
     error = function(e) {
       
       if (not_cran()){
@@ -194,14 +194,13 @@ int C_na_count(SEXP x){
 
 [[cppally::register]]
 int cpp11_na_count(SEXP x){
-  using namespace cpp11;
-  strings x_(x);
+  cpp11::strings x_(x);
   R_xlen_t n = x_.size();
 
   int na_count = 0;
 
   for (R_xlen_t i = 0; i < n; ++i){
-    r_string str = x_[i]; // r_string protects the underlying CHARSXP
+    cpp11::r_string str = x_[i]; // r_string protects the underlying CHARSXP
     na_count += cpp11::is_na(str);
   }
   return na_count;

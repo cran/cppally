@@ -21,12 +21,12 @@ not_cran <- function(){
  nzchar(Sys.getenv("CI")) || identical(Sys.getenv("NOT_CRAN"), "true") 
 }
 # Helpers to compile all examples in debug mode
-cpp_source <- function(..., code, debug = TRUE, env = parent.frame()){
+cpp_source <- function(..., code, debug = TRUE, tzdb = FALSE, env = parent.frame()){
   preamble <- c("#include <cppally.hpp>", "using namespace cppally;")
   code <- paste(c(preamble, code), collapse = "\n")
   tryCatch(
     cppally::cpp_source(
-      debug = debug, env = env, code = code, ...), 
+      debug = debug, tzdb = tzdb, env = env, code = code, ...), 
     error = function(e) {
       
       if (not_cran()){
@@ -36,8 +36,8 @@ cpp_source <- function(..., code, debug = TRUE, env = parent.frame()){
     }
   )
 }
-cpp_eval <- function(..., debug = TRUE, env = parent.frame()){
-    cppally::cpp_eval(debug = debug, env = env, ...)
+cpp_eval <- function(..., debug = TRUE, tzdb = FALSE, env = parent.frame()){
+    cppally::cpp_eval(debug = debug, tzdb = tzdb, env = env, ...)
 }
 
 # Helpers to source and display C++/R code
@@ -52,13 +52,13 @@ as_cpp_chunk <- function(x){
 }
 
 # Pre-register named single-line expressions so they can be referenced later
-register_single_exprs <- function(exprs, env = parent.frame(), ...){
+register_single_exprs <- function(exprs, env = parent.frame(), tzdb = FALSE, ...){
   if (is.null(names(exprs))){
     stop("`exprs` must be named")
   }
   compiled <- tryCatch({
     utils::getFromNamespace("source_single_exprs", "cppally")(
-      exprs, env = env, ...
+      exprs, env = env, tzdb = tzdb, ...
     )
     TRUE
   }, error = function(e) {
@@ -667,6 +667,7 @@ cpp_eval('print("Hello World Again!")')
 ## ----include=FALSE------------------------------------------------------------
 cppally::cpp_source(code = '
 #include <cppally/vector/r_vector.h>
+#include <cppally/aliases.h>
 using namespace cppally;
 
 [[cppally::register]]
@@ -678,7 +679,7 @@ r_vector<r_int> new_integers(int n, std::optional<r_int> fill){
   }
 }
                     ', 
-  debug = TRUE)
+  debug = TRUE, tzdb = FALSE)
 
 
 ## -----------------------------------------------------------------------------

@@ -413,12 +413,12 @@ optimisations.</p>
 <p><strong>Results in nanoseconds per insert &amp; release</strong></p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>insert_release_cpp11 <span class="ot">&lt;-</span> <span class="fu">replicate</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>, <span class="fu">bench_protect_insert_release_cpp11</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>)) </span>
 <span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="fu">mean</span>(insert_release_cpp11)</span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="co">#&gt; [1] 62.09019</span></span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="co">#&gt; [1] 35.63693</span></span>
 <span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>insert_release_cppally <span class="ot">&lt;-</span> <span class="fu">replicate</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>, <span class="fu">bench_protect_insert_release_cppally</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>))</span>
 <span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="fu">mean</span>(insert_release_cppally)</span>
-<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="co">#&gt; [1] 18.02904</span></span></code></pre></div>
-<p>On this machine, cpp11 performs an insert &amp; release every ~62
-nanoseconds. cppally performs an insert &amp; release every ~18
+<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="co">#&gt; [1] 11.00999</span></span></code></pre></div>
+<p>On this machine, cpp11 performs an insert &amp; release every ~36
+nanoseconds. cppally performs an insert &amp; release every ~11
 nanoseconds.</p>
 <p><strong>Copy benchmark</strong></p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a></span>
@@ -463,12 +463,12 @@ nanoseconds.</p>
 <p><strong>Results in nanoseconds per copy</strong></p>
 <div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>copy_sexp_cpp11 <span class="ot">&lt;-</span> <span class="fu">replicate</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>, <span class="fu">bench_protect_copy_cpp11</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>))</span>
 <span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="fu">mean</span>(copy_sexp_cpp11)</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a><span class="co">#&gt; [1] 56.46364</span></span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a><span class="co">#&gt; [1] 35.18</span></span>
 <span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>copy_sexp_cppally <span class="ot">&lt;-</span> <span class="fu">replicate</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>, <span class="fu">bench_protect_copy_cppally</span>(<span class="dv">10</span><span class="sc">^</span><span class="dv">4</span>))</span>
 <span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="fu">mean</span>(copy_sexp_cppally)</span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a><span class="co">#&gt; [1] 0.24376</span></span></code></pre></div>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a><span class="co">#&gt; [1] 0.252272</span></span></code></pre></div>
 <p>In these benchmark results we can see a drastic difference, with
-cpp11 at ~56 ns/copy and cppally at ~0.2 ns/copy.</p>
+cpp11 at ~35 ns/copy and cppally at ~0.3 ns/copy.</p>
 <p><strong>Impact of protection overhead, a real example</strong></p>
 <p>Let’s look at a real example of how much protection overhead can have
 an impact on performance.</p>
@@ -493,18 +493,17 @@ values in a character vector</p>
 <span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a></span>
 <span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="op">[[</span><span class="at">cppally</span><span class="op">::</span><span class="at">register</span><span class="op">]]</span></span>
 <span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a><span class="dt">int</span> cpp11_na_count<span class="op">(</span>SEXP x<span class="op">){</span></span>
-<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>  <span class="kw">using</span> <span class="kw">namespace</span> cpp11<span class="op">;</span></span>
-<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a>  strings <span class="va">x_</span><span class="op">(</span>x<span class="op">);</span></span>
-<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a>  <span class="dt">R_xlen_t</span> n <span class="op">=</span> <span class="va">x_</span><span class="op">.</span>size<span class="op">();</span></span>
-<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a></span>
-<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a>  <span class="dt">int</span> na_count <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a></span>
-<span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">R_xlen_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">){</span></span>
-<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a>    r_string str <span class="op">=</span> <span class="va">x_</span><span class="op">[</span>i<span class="op">];</span> <span class="co">// r_string protects the underlying CHARSXP</span></span>
-<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a>    na_count <span class="op">+=</span> cpp11<span class="op">::</span>is_na<span class="op">(</span>str<span class="op">);</span></span>
-<span id="cb9-16"><a href="#cb9-16" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb9-17"><a href="#cb9-17" tabindex="-1"></a>  <span class="cf">return</span> na_count<span class="op">;</span></span>
-<span id="cb9-18"><a href="#cb9-18" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>  cpp11<span class="op">::</span>strings <span class="va">x_</span><span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a>  <span class="dt">R_xlen_t</span> n <span class="op">=</span> <span class="va">x_</span><span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a></span>
+<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a>  <span class="dt">int</span> na_count <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a></span>
+<span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">R_xlen_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">){</span></span>
+<span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a>    cpp11<span class="op">::</span>r_string str <span class="op">=</span> <span class="va">x_</span><span class="op">[</span>i<span class="op">];</span> <span class="co">// r_string protects the underlying CHARSXP</span></span>
+<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a>    na_count <span class="op">+=</span> cpp11<span class="op">::</span>is_na<span class="op">(</span>str<span class="op">);</span></span>
+<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb9-16"><a href="#cb9-16" tabindex="-1"></a>  <span class="cf">return</span> na_count<span class="op">;</span></span>
+<span id="cb9-17"><a href="#cb9-17" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <div class="sourceCode" id="cb10"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a></span>
 <span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="op">[[</span><span class="at">cppally</span><span class="op">::</span><span class="at">register</span><span class="op">]]</span></span>
 <span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a><span class="dt">int</span> cppally_na_count<span class="op">(</span>r_vec<span class="op">&lt;</span>r_str<span class="op">&gt;</span> x<span class="op">){</span></span>
@@ -525,19 +524,19 @@ values in a character vector</p>
 <span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a><span class="co">#&gt; # A tibble: 1 × 6</span></span>
 <span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="co">#&gt;   expression         min   median `itr/sec` mem_alloc `gc/sec`</span></span>
 <span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a><span class="co">#&gt;   &lt;bch:expr&gt;    &lt;bch:tm&gt; &lt;bch:tm&gt;     &lt;dbl&gt; &lt;bch:byt&gt;    &lt;dbl&gt;</span></span>
-<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a><span class="co">#&gt; 1 C_na_count(x)   25.3µs   60.1µs    13211.        0B        0</span></span></code></pre></div>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a><span class="co">#&gt; 1 C_na_count(x)   30.1µs   50.1µs    19318.        0B        0</span></span></code></pre></div>
 <p><strong>cpp11 results</strong></p>
 <div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">mark</span>(<span class="fu">cpp11_na_count</span>(x))</span>
 <span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="co">#&gt; # A tibble: 1 × 6</span></span>
 <span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="co">#&gt;   expression             min   median `itr/sec` mem_alloc `gc/sec`</span></span>
 <span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="co">#&gt;   &lt;bch:expr&gt;        &lt;bch:tm&gt; &lt;bch:tm&gt;     &lt;dbl&gt; &lt;bch:byt&gt;    &lt;dbl&gt;</span></span>
-<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a><span class="co">#&gt; 1 cpp11_na_count(x)   8.45ms   11.9ms      86.6        0B     18.4</span></span></code></pre></div>
+<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a><span class="co">#&gt; 1 cpp11_na_count(x)   5.29ms   5.64ms      171.        0B     38.7</span></span></code></pre></div>
 <p><strong>cppally results</strong></p>
 <div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="fu">mark</span>(<span class="fu">cppally_na_count</span>(x))</span>
 <span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a><span class="co">#&gt; # A tibble: 1 × 6</span></span>
 <span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a><span class="co">#&gt;   expression               min   median `itr/sec` mem_alloc `gc/sec`</span></span>
 <span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a><span class="co">#&gt;   &lt;bch:expr&gt;          &lt;bch:tm&gt; &lt;bch:tm&gt;     &lt;dbl&gt; &lt;bch:byt&gt;    &lt;dbl&gt;</span></span>
-<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a><span class="co">#&gt; 1 cppally_na_count(x)    685µs   1.32ms      607.        0B        0</span></span></code></pre></div>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a><span class="co">#&gt; 1 cppally_na_count(x)    963µs    977µs      960.        0B        0</span></span></code></pre></div>
 <p>Counting values is a simple operation and because of its simplicity,
 the overhead associated with protection will dominate the benchmark. We
 can see that when removing the protection overhead and using the R C API
@@ -576,7 +575,7 @@ non-owning version of <code>r_str</code>.</p>
 <span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a><span class="co">#&gt; # A tibble: 1 × 6</span></span>
 <span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a><span class="co">#&gt;   expression                    min   median `itr/sec` mem_alloc `gc/sec`</span></span>
 <span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a><span class="co">#&gt;   &lt;bch:expr&gt;               &lt;bch:tm&gt; &lt;bch:tm&gt;     &lt;dbl&gt; &lt;bch:byt&gt;    &lt;dbl&gt;</span></span>
-<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a><span class="co">#&gt; 1 cppally_fast_na_count(x)   26.1µs   36.2µs    20012.        0B        0</span></span></code></pre></div>
+<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a><span class="co">#&gt; 1 cppally_fast_na_count(x)   28.3µs   50.3µs    19215.        0B        0</span></span></code></pre></div>
 <p>Looking at the benchmark results, we have effectively eliminated the
 protection overhead and the median execution time is much closer to that
 of the R C API.</p>
@@ -601,7 +600,7 @@ context.</p>
 <span id="cb18-2"><a href="#cb18-2" tabindex="-1"></a><span class="co">#&gt; # A tibble: 1 × 6</span></span>
 <span id="cb18-3"><a href="#cb18-3" tabindex="-1"></a><span class="co">#&gt;   expression                       min   median `itr/sec` mem_alloc `gc/sec`</span></span>
 <span id="cb18-4"><a href="#cb18-4" tabindex="-1"></a><span class="co">#&gt;   &lt;bch:expr&gt;                  &lt;bch:tm&gt; &lt;bch:tm&gt;     &lt;dbl&gt; &lt;bch:byt&gt;    &lt;dbl&gt;</span></span>
-<span id="cb18-5"><a href="#cb18-5" tabindex="-1"></a><span class="co">#&gt; 1 cppally_fast_na_count_v2(x)   26.1µs     28µs    22596.        0B        0</span></span></code></pre></div>
+<span id="cb18-5"><a href="#cb18-5" tabindex="-1"></a><span class="co">#&gt; 1 cppally_fast_na_count_v2(x)     28µs   50.3µs    19266.        0B     2.32</span></span></code></pre></div>
 <p>The results are similar to that of
 <code>cppally_fast_na_count()</code>.</p>
 </div>

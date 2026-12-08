@@ -42,6 +42,10 @@ and R integration.
 
 - NA-aware scalar algebra
 
+- Default arguments
+
+- `std::optional` arguments
+
 - C++ style R vectors with `r_vector<T>`
 
 - C++ class `r_sym` for R symbols
@@ -65,8 +69,6 @@ and R integration.
 - Random number generation with `random_stream`
 
 - Rich math library
-
-- `std::optional` arguments
 
 - Fast name-lookup via hash maps
 
@@ -304,6 +306,27 @@ For example `r_int(5) == r_dbl(5)` returns `r_true`, whereas
 Like the excellent cpp11 package, cppally also handles automatic
 protection for R objects. For more info see [Automatic
 Protection](https://nicchr.github.io/cppally/articles/protection.html).
+
+### Timezones
+
+IANA timezone data is included by default as a compressed string literal
+and lazily initialised on first use. Because this can increase compile
+time and binary size, you can opt out with `cppally::use_without_tzdb()`
+or by adding `-DCPPALLY_WITHOUT_TZDB` to `PKG_CPPFLAGS` in Makevars.
+With the flag enabled, only UTC date-times are supported and clock
+operations in other timezones return `NA`.
+
+Each `r_psxct` carries its own timezone, and `r_vec<r_psxct>` has a
+single `tzone` attribute for the entire vector. `r_psxct` elements
+retrieved (via `get()`/`view()`) inherit the vector’s `tzone`, and
+conversely, when building an `r_vec<r_psxct>` from one or more `r_psxct`
+scalars, the vector inherits the first scalar’s `tzone`. Assigning with
+`set()` or `push_back()` does not override the vector’s existing
+`tzone`.
+
+All `r_psxct` members are thread-safe except `as_str()` and
+`datetime_str()`, which allocate R strings, so timezone-heavy operations
+can run on multiple threads.
 
 ### ALTREP
 
@@ -578,7 +601,6 @@ bit64 by marking them with the “integer64” class.
 
 ``` r
 library(bit64)
-#> Warning: package 'bit64' was built under R version 4.6.1
 ```
 
 ``` cpp

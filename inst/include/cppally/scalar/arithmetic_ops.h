@@ -57,16 +57,17 @@ inline constexpr bool mul_overflow(I a, I b, I& out) noexcept {
 
 // Floored quotient, matching R's %/%
 template <CppIntegerType I>
-inline constexpr I floor_div(I a, I b) noexcept {
+inline constexpr I floor_div_impl(I a, I b) noexcept {
+  I r = a % b;
   I q = a / b;
-  if ((a % b) != 0 && ((a > 0) != (b > 0))){
-  --q;
+  if (r != 0 && ((a > 0) != (b > 0))){
+    --q;
   }
   return q;
 }
 
 template <CppFloatType F>
-inline constexpr F floor_div(F a, F b) noexcept {
+inline constexpr F floor_div_impl(F a, F b) noexcept {
   return floor2(a / b);
 }
 
@@ -75,14 +76,14 @@ template <CppIntegerType I>
 inline constexpr I floor_mod(I a, I b) noexcept {
   I r = a % b;
   if (r != 0 && ((a > 0) != (b > 0))){
-  r += b;
+    r += b;
   }
   return r;
 }
 
 template <CppFloatType F>
 inline constexpr F floor_mod(F a, F b) noexcept {
-  return a - (b * floor_div(a, b));
+  return a - (b * floor_div_impl(a, b));
 }
 
 template <RMathType T, RMathType U>
@@ -152,12 +153,12 @@ inline constexpr auto operator+(T lhs, U rhs) noexcept {
     // and because this is C++20, two's complement applies, which means we can check whether the top bit is set via < 0
     bool bad = (((a ^ s) & (b ^ s)) < 0) | internal::any_arithmetic_na(lhs, rhs);
     return bad ? common_t::na() : common_t(s);
-  } else if constexpr (is<T, r_dbl> && is<U, r_dbl>){
-    return r_dbl(static_cast<double>(unwrap(lhs)) + static_cast<double>(unwrap(rhs)));
+  } else if constexpr (is<common_t, r_dbl>){
+    return r_dbl(unwrap(internal::coerce_number<r_dbl>(lhs)) + unwrap(internal::coerce_number<r_dbl>(rhs)));
   } else {
-    return internal::any_arithmetic_na(lhs, rhs) ? 
-    common_t::na() : 
-    common_t(static_cast<unwrap_t<common_t>>(unwrap(lhs)) + static_cast<unwrap_t<common_t>>(unwrap(rhs)));
+    common_t a = internal::coerce_number<common_t>(lhs);
+    common_t b = internal::coerce_number<common_t>(rhs);
+    return internal::any_arithmetic_na(a, b) ? common_t::na() : common_t(unwrap(a) + unwrap(b));
   }
 }
 
@@ -180,12 +181,12 @@ inline constexpr auto operator-(T lhs, U rhs) noexcept {
     // Overflowed iff a and b differ in sign and s does not share a's sign
     bool bad = (((a ^ b) & (a ^ s)) < 0) | internal::any_arithmetic_na(lhs, rhs);
     return bad ? common_t::na() : common_t(s);
-  } else if constexpr (is<T, r_dbl> && is<U, r_dbl>){
-    return r_dbl(static_cast<double>(unwrap(lhs)) - static_cast<double>(unwrap(rhs)));
+  } else if constexpr (is<common_t, r_dbl>){
+    return r_dbl(unwrap(internal::coerce_number<r_dbl>(lhs)) - unwrap(internal::coerce_number<r_dbl>(rhs)));
   } else {
-    return internal::any_arithmetic_na(lhs, rhs) ?
-    common_t::na() :
-    common_t(static_cast<unwrap_t<common_t>>(unwrap(lhs)) - static_cast<unwrap_t<common_t>>(unwrap(rhs)));
+    common_t a = internal::coerce_number<common_t>(lhs);
+    common_t b = internal::coerce_number<common_t>(rhs);
+    return internal::any_arithmetic_na(a, b) ? common_t::na() : common_t(unwrap(a) - unwrap(b));
   }
 }
 
@@ -202,19 +203,19 @@ inline constexpr auto operator*(T lhs, U rhs) noexcept {
     I p;
     bool bad = internal::mul_overflow(a, b, p) | static_cast<int>(internal::any_arithmetic_na(lhs, rhs));
     return bad ? common_t::na() : common_t(p);
-  } else if constexpr (is<T, r_dbl> && is<U, r_dbl>){
-    return r_dbl(static_cast<double>(unwrap(lhs)) * static_cast<double>(unwrap(rhs)));
+  } else if constexpr (is<common_t, r_dbl>){
+    return r_dbl(unwrap(internal::coerce_number<r_dbl>(lhs)) * unwrap(internal::coerce_number<r_dbl>(rhs)));
   } else {
-    return internal::any_arithmetic_na(lhs, rhs) ?
-    common_t::na() :
-    common_t(static_cast<unwrap_t<common_t>>(unwrap(lhs)) * static_cast<unwrap_t<common_t>>(unwrap(rhs)));
+    common_t a = internal::coerce_number<common_t>(lhs);
+    common_t b = internal::coerce_number<common_t>(rhs);
+    return internal::any_arithmetic_na(a, b) ? common_t::na() : common_t(unwrap(a) * unwrap(b));
   }
 }
 
 template <MathType T, MathType U>
   requires (RMathType<T> || RMathType<U>)
 inline constexpr r_dbl operator/(T lhs, U rhs) noexcept {
-  return internal::any_arithmetic_na(lhs, rhs) ? r_dbl::na() : r_dbl(static_cast<double>(unwrap(lhs)) / static_cast<double>(unwrap(rhs)));
+  return r_dbl(unwrap(internal::coerce_number<r_dbl>(lhs)) / unwrap(internal::coerce_number<r_dbl>(rhs)));
 }
 
 template <MathType T, MathType U>
@@ -223,26 +224,31 @@ inline constexpr auto operator%(T lhs, U rhs) noexcept {
 
   using common_t = common_math_t<T, U>;
 
-  const bool has_na = internal::any_arithmetic_na(lhs, rhs);
-
   if constexpr (RIntegerType<common_t>){
-    using I = unwrap_t<common_t>;
-
-    if (has_na || unwrap(rhs) == 0){
-      return common_t::na();
-    }
-    I a = static_cast<I>(unwrap(lhs));
-    I b = static_cast<I>(unwrap(rhs));
-    return common_t(internal::floor_mod(a, b));
+    common_t a = internal::coerce_number<common_t>(lhs);
+    common_t b = internal::coerce_number<common_t>(rhs);
+    return (internal::any_arithmetic_na(a, b) || unwrap(b) == 0) ? common_t::na() : common_t(internal::floor_mod(unwrap(a), unwrap(b)));
   } else {
-    if (unwrap(rhs) == 0){
-      return r_dbl::nan();
-    } else if (has_na){
-      return r_dbl::na();
-    }
-    double a = static_cast<double>(unwrap(lhs));
-    double b = static_cast<double>(unwrap(rhs));
+    double a = internal::coerce_number<r_dbl>(lhs);
+    double b = internal::coerce_number<r_dbl>(rhs);
     return r_dbl(internal::floor_mod(a, b));
+  }
+}
+
+// Floored division
+template <MathType T, MathType U>
+  requires (RMathType<T> || RMathType<U>)
+inline constexpr auto floor_div(T lhs, U rhs) noexcept {
+  using common_t = common_math_t<T, U>;
+  
+  if constexpr (RIntegerType<common_t>){
+    common_t a = internal::coerce_number<common_t>(lhs);
+    common_t b = internal::coerce_number<common_t>(rhs);
+    return (internal::any_arithmetic_na(a, b) || unwrap(b) == 0) ? common_t::na() : common_t(internal::floor_div_impl(unwrap(a), unwrap(b)));
+  } else {
+    double a = internal::coerce_number<r_dbl>(lhs);
+    double b = internal::coerce_number<r_dbl>(rhs);
+    return r_dbl(internal::floor_div_impl(a, b));
   }
 }
 
@@ -277,29 +283,10 @@ inline constexpr T& operator%=(T& lhs, U rhs) noexcept {
 // `/=` uses true division for r_dbl and floored division (R's `%/%`) for integers
 template <RNumber T, MathType U>
 inline constexpr T& operator/=(T& lhs, U rhs) noexcept {
-  using common_t = common_math_t<T, U>;
-  using unwrapped_common_t = unwrap_t<common_t>;
-
-  if (internal::any_arithmetic_na(lhs, rhs)){
-    lhs = std::remove_cvref_t<T>::na();
-    return lhs;
-  }
-
-  if constexpr (RIntegerType<common_t>){
-    if (unwrap(rhs) == 0){
-      lhs = std::remove_cvref_t<T>::na();
-    } else {
-      unwrapped_common_t a = static_cast<unwrapped_common_t>(unwrap(lhs));
-      unwrapped_common_t b = static_cast<unwrapped_common_t>(unwrap(rhs));
-      unwrapped_common_t q = internal::floor_div(a, b);
-      lhs = internal::coerce_number<T>(common_t(q));
-    }
+  if constexpr (RIntegerType<T>){
+    lhs = internal::coerce_number<T>(floor_div(lhs, rhs));
   } else {
-    double res = unwrap(lhs / rhs);
-    if constexpr (RIntegerType<T>){
-      res = internal::floor2(res); // integer target matches R's %/%
-    }
-    lhs = internal::coerce_number<T>(r_dbl(res));
+    lhs = internal::coerce_number<T>(lhs / rhs);
   }
   return lhs;
 }

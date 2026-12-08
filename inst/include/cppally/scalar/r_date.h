@@ -7,58 +7,16 @@
 #include <cppally/scalar/r_dbl.h>
 #include <cppally/scalar/r_str.h>
 #include <cppally/scalar/arithmetic_ops.h>
+#include <cppally/scalar/relational_ops.h>
 #include <cppally/utils.h>
+#include <cppally/time/roll.h>
+#include <cppally/time/unit.h>
+#include <cppally/time/timeline.h>
 #include <cstdint>
 #include <chrono> // For r_date/r_psxt
 #include <cstdio> // For snprintf
 
 namespace cppally {
-
-// Rollover policy for month arithmetic that lands on a day that doesn't exist
-// (e.g. Jan 31 + 1 month)
-enum roll : uint8_t {
-    none = 0,       // does not roll and impossible dates are returned as NA
-    backward = 1,   // rolls backwards until the last day of the current month is reached
-    forward = 2,    // rolls to first day of next month
-    away = 3,       // rolls forward when adding and backward when subtracting (my favourite)
-    nearest = 4     // rolls backward when adding and forward when subtracting
-};
-
-// Is the time unit valid?
-// Valid for 'years', 'months', 'weeks', 'days', 'hours', 'minutes' and 'seconds'
-template <string_literal Unit>
-consteval bool is_valid_time_unit() noexcept {
-    std::string_view unit = Unit.view();
-    return unit == "seconds" || unit == "minutes" || unit == "hours" || unit == "days" || unit == "weeks" || unit == "months" || unit == "years";
-}
-
-namespace internal {
-
-template <string_literal Unit>
-consteval void assert_valid_time_unit() noexcept {
-    static_assert(is_valid_time_unit<Unit>(), "Invalid time unit, please supply 'years', 'months', 'weeks', 'days', 'hours', 'minutes', or 'seconds'");
-}
-
-// Normalise time units into plural form, e.g. "month"
-template <string_literal Unit>
-consteval auto normalise_time_unit() noexcept {
-    if constexpr (is_valid_time_unit<Unit>()){
-        return Unit;
-    } else {
-        constexpr auto plural = Unit.concat("s");
-        if constexpr (is_valid_time_unit<plural>()){
-            return plural;
-        } else {
-            assert_valid_time_unit<Unit>();
-            return Unit;
-        }
-    }
-}
-
-template <string_literal Unit>
-constexpr auto normalised_unit = normalise_time_unit<Unit>();
-
-}
 
 // R date that captures the number of days since epoch (1st Jan 1970)
 // Since r_date is stored as a double to match R storage, this means fractional dates are supported but highly discouraged - use `r_psxct` instead for date-times.
@@ -69,7 +27,8 @@ struct r_date {
 
     constexpr r_date() noexcept : value{0.0} {}
     constexpr explicit operator r_dbl() const noexcept { return value; }
-    constexpr operator double() const noexcept { return static_cast<double>(value); }
+    template <typename U> requires (is<U, double>)
+    constexpr operator U() const noexcept { return static_cast<double>(value); }
 
     constexpr r_dbl days_since_epoch() const noexcept {
         return static_cast<r_dbl>(*this);
@@ -137,7 +96,7 @@ struct r_date {
             return;
         }
         
-        if (year < static_cast<int>(chrono::year::min()) || year > static_cast<int>(chrono::year::max())) {
+        if (year < static_cast<int>(chrono::year::min()) || year > static_cast<int>(chrono::year::max())) [[unlikely]] {
             value = r_dbl::na();
             return;
         }
@@ -145,7 +104,7 @@ struct r_date {
         unsigned int m = static_cast<unsigned int>(month);
         unsigned int d = static_cast<unsigned int>(day);
 
-        if (m > 12 || d > 31) {
+        if (m > 12 || d > 31) [[unlikely]] {
             value = r_dbl::na();
             return;
         }
@@ -154,7 +113,7 @@ struct r_date {
 
         r_dbl out;
 
-        if (!ymd.ok()) {
+        if (!ymd.ok()) [[unlikely]] {
             out = r_dbl::na();
         } else {
             out = r_dbl(static_cast<double>(chrono::sys_days{ymd}.time_since_epoch().count()));
@@ -172,7 +131,7 @@ struct r_date {
     // Impossible dates are handled via `roll` option, e.g. `roll::away` rolls
     // to the start of the next month when `n >= 0` and to the last day of the current month when 
     // `n < 0`
-    constexpr r_date add_months(r_int n, roll on_impossible_date = roll::none) const noexcept {
+    constexpr r_date add_months(r_int n, roll on_impossible = roll::none) const noexcept {
         
         using namespace std::chrono;
 
@@ -194,14 +153,15 @@ struct r_date {
         }
 
         ymd += months{unwrap(n)};
+        bool at_boundary = false;
         
         if (!ymd.ok()) {
             bool forward = false;
-            switch (on_impossible_date) {
+            on_impossible = internal::resolve_roll(on_impossible, /*moving_forward = */ unwrap(n) >= 0);
+            switch (on_impossible) {
                 case roll::forward:  { forward = true;      break; }
                 case roll::backward: { forward = false;     break; }
-                case roll::away:     { forward = (unwrap(n) >= 0);  break; }
-                case roll::nearest:  { forward = (unwrap(n) < 0);   break; }
+                case roll::boundary: { forward = true; at_boundary = true; break; }
                 default:             { return na(); }
             }
             if (forward) {
@@ -212,8 +172,7 @@ struct r_date {
         }
 
         // Re-add fractional part that gets dropped by chrono
-        double rem = unwrap(*this) - internal::floor2(unwrap(*this));
-
+        double rem = at_boundary ? 0.0 : unwrap(*this) - internal::floor2(unwrap(*this));
         return r_date(static_cast<double>(sys_days{ymd}.time_since_epoch().count()) + rem);
     }
 
@@ -224,85 +183,108 @@ struct r_date {
     }
 
     // Callers must have checked that both `*this` and `m` are finite
-    constexpr r_date add_months(r_dbl m, roll on_impossible_date) const noexcept {
+    constexpr r_date add_months(r_dbl m, roll on_impossible) const noexcept {
 
         double floored = internal::floor2(m);
         r_int whole_months = internal::coerce_number<r_int>(r_dbl(floored));
-        r_date lhs = add_months(whole_months, on_impossible_date);
+        r_date lhs = add_months(whole_months, on_impossible);
 
         if (unwrap(m) == floored){
             return lhs;
         }
 
-        r_date rhs = add_months(whole_months + r_int(1), on_impossible_date);
+        r_date rhs = add_months(whole_months + 1, on_impossible);
         return interpolate(lhs, rhs, /*fraction = */ m - whole_months);
     }
 
-    constexpr r_date add_months(r_dbl n, roll on_impossible_date, r_dbl k) const noexcept {
+    constexpr r_date add_months(r_dbl n, roll on_impossible, r_dbl k) const noexcept {
 
         if (!is_chrono_safe() || !n.is_finite() || !k.is_finite()){
             return r_date(days_since_epoch() + (n * k));
         }
 
         if (unwrap(k) == 1.0){
-            return add_months(n, on_impossible_date);
+            return add_months(n, on_impossible);
         }
 
         r_dbl whole_blocks = r_dbl(internal::floor2(n));
-        r_date lhs = add_months(whole_blocks * k, on_impossible_date);
+        r_date lhs = add_months(whole_blocks * k, on_impossible);
 
-        if (unwrap(n) == unwrap(whole_blocks)){
+        if ((n == whole_blocks).is_true()){
             return lhs;
         }
 
-        r_date rhs = add_months((whole_blocks + r_dbl(1.0)) * k, on_impossible_date);
+        r_date rhs = add_months((whole_blocks + 1.0) * k, on_impossible);
         return interpolate(lhs, rhs, /*fraction = */ n - whole_blocks);
     }
 
     public:
 
-    template <string_literal Unit, Number N>
-    constexpr r_date add(N n, roll on_impossible_date = roll::none, r_dbl width = r_dbl(1.0)) const noexcept {
+    template <string_literal Unit, timeline Axis = timeline::automatic, Number N>
+    [[nodiscard]] constexpr r_date add(N n, roll on_impossible = roll::none, double width = 1.0) const noexcept {
 
-        constexpr std::string_view unit = internal::normalised_unit<Unit>.view();
+        constexpr std::string_view unit = internal::normalised_time_unit<Unit>.view();
+        constexpr timeline time_axis = Axis == timeline::automatic ? internal::timeline_from_unit<Unit>() : Axis;
 
         r_dbl n_units = internal::coerce_number<r_dbl>(n);
+        r_dbl w = r_dbl(width);
 
-        if constexpr (unit == "years") {
+        if constexpr (time_axis == timeline::stopwatch && (unit == "months" || unit == "years")) {
 
-            return add_months(n_units, on_impossible_date, width * r_dbl(12.0));
+            constexpr r_dbl unit_seconds = r_dbl(internal::average_seconds<Unit>());
+            constexpr r_dbl day_seconds = r_dbl(internal::average_seconds<"days">());
+            return add_days(( (n_units * w) * unit_seconds ) / day_seconds);
+
+        } else if constexpr (unit == "years") {
+
+            return add_months(n_units, on_impossible, w * 12.0);
 
         } else if constexpr (unit == "months") {
 
-            return add_months(n_units, on_impossible_date, width);
+            return add_months(n_units, on_impossible, w);
 
         } else if constexpr (unit == "weeks") {
 
-            return add_days(n_units * width * r_dbl(7.0));
+            return add_days(n_units * w * 7.0);
 
         } else if constexpr (unit == "days"){
 
-            return add_days(n_units * width);
+            return add_days(n_units * w);
 
         } else if constexpr (unit == "hours"){
 
-            return add_days((n_units * width) / r_dbl(24.0));
+            return add_days((n_units * w) / 24.0);
 
         } else if constexpr (unit == "minutes"){
 
-            return add_days((n_units * width) / r_dbl(1440.0));
+            return add_days((n_units * w) / 1440.0);
 
         } else { // Seconds
 
-            return add_days((n_units * width) / r_dbl(86400.0));
+            return add_days((n_units * w) / 86400.0);
 
         }
+    }
 
+    // This overload is for parity with r_psxct::add
+    template <string_literal Unit, timeline Axis = timeline::automatic, Number N>
+    [[nodiscard]] constexpr r_date add(N n, roll on_impossible, [[maybe_unused]] roll on_ambiguous, double width = 1.0) const noexcept {
+        return add<Unit, Axis>(n, on_impossible, width);
     }
 
     // Year number
     constexpr r_int year() const noexcept {
         return is_chrono_safe() ? r_int(static_cast<int>(chrono_ymd().year())) : r_int::na();
+    }
+
+    // Quarter
+    // start_month must be a number between 1 and 12
+    constexpr r_int quarter(int start_month = 1) const noexcept {
+        r_int m = month() - 1;
+        r_int m_offset = r_int(start_month) - 1;
+        m = (m - m_offset) % 12;
+        m /= 3;
+        return m + 1;
     }
     
     // Month of the year
@@ -319,13 +301,12 @@ struct r_date {
     // ISO-8601 weeks.
     // A year has either 52 or 53 full ISO weeks, which has the advantage that all ISO weeks have 7 days.
     constexpr r_int iso_week() const noexcept {
-        r_date thursday = add_days(r_dbl(4) - wday(/*week_start=*/ 1));
-        r_int yd = thursday.yday();
-        return yd.is_na() ? yd : r_int( ((unwrap(yd) - 1) / 7) + 1 );
+        r_date thursday = add_days(internal::coerce_number<r_dbl>(4 - wday(/*week_start=*/ 1)));
+        return thursday.week();
     }
 
     constexpr r_int iso_year() const noexcept {
-        r_date thursday = add_days(r_dbl(4) - wday(/*week_start=*/ 1));
+        r_date thursday = add_days(internal::coerce_number<r_dbl>(4 - wday(/*week_start=*/ 1)));
         return thursday.year();
     }
     
@@ -356,7 +337,11 @@ struct r_date {
     }
 
     constexpr r_lgl is_leap_year() const noexcept {
-        return is_chrono_safe() ? r_lgl(chrono_ymd().year().is_leap()) : r_na;
+        r_int y = year();
+        r_lgl multiple_of_4 = (y % 4) == 0;
+        r_lgl century = (y % 100) == 0;
+        r_lgl multiple_of_400 = (y % 400) == 0;
+        return (multiple_of_4 && !century) || multiple_of_400;
     }
 
     constexpr r_int days_in_month() const noexcept {
@@ -399,9 +384,9 @@ struct r_date {
     // Rounding
 
     template <string_literal Unit>
-    constexpr r_date floor(int week_start = 7) const noexcept {
+    [[nodiscard]] constexpr r_date floor(int week_start = 7) const noexcept {
 
-        constexpr std::string_view unit = internal::normalised_unit<Unit>.view();
+        constexpr std::string_view unit = internal::normalised_time_unit<Unit>.view();
 
         if (!days_since_epoch().is_finite()){
             return *this;
@@ -443,7 +428,7 @@ struct r_date {
     }
 
     template <string_literal Unit>
-    constexpr r_date ceiling(int week_start = 7) const noexcept {
+    [[nodiscard]] constexpr r_date ceiling(int week_start = 7) const noexcept {
 
         if (!days_since_epoch().is_finite()){
             return *this;
@@ -456,7 +441,7 @@ struct r_date {
         }
 
         // If on the boundary, return the boundary
-        if ( unwrap(lower.days_since_epoch() - days_since_epoch()) == 0 ){
+        if ((lower == *this).is_true()){
             return lower;
         }
 
@@ -464,7 +449,7 @@ struct r_date {
     }
 
     template <string_literal Unit>
-    constexpr r_date round(int week_start = 7) const noexcept {
+    [[nodiscard]] constexpr r_date round(int week_start = 7) const noexcept {
 
         if (!days_since_epoch().is_finite()){
             return *this;
@@ -477,7 +462,7 @@ struct r_date {
 
         // If we're at exactly the halfway point, floor the date to the nearest time unit
         // So for example, if we're rounding to the nearest day and the date is at noon, we floor to midnight on the same day.
-        if (unwrap(lower_diff) <= unwrap(upper_diff)){
+        if ((lower_diff <= upper_diff).is_true()){
             return lower;
         } else {
             return upper;
@@ -495,10 +480,10 @@ inline constexpr r_dbl diff_days(r_date x, r_date y) noexcept {
 }
 
 // Adjust the whole month estimate
-inline constexpr r_dbl diff_month_blocks(r_date x, r_date y, r_dbl k, r_dbl estimate, bool fractional, roll on_impossible_date) noexcept {
+inline constexpr r_dbl diff_month_blocks(r_date x, r_date y, r_dbl k, r_dbl estimate, bool fractional, roll on_impossible) noexcept {
 
-    r_date small_int_start = x.add<"months">(estimate * k, on_impossible_date);
-    r_date big_int_end = x.add<"months">((estimate + r_dbl(1.0)) * k, on_impossible_date);
+    r_date small_int_start = x.add<"months">(estimate * k, on_impossible);
+    r_date big_int_end = x.add<"months">((estimate + 1.0) * k, on_impossible);
 
     r_dbl ratio = diff_days(small_int_start, y) / diff_days(small_int_start, big_int_end);
 
@@ -506,8 +491,8 @@ inline constexpr r_dbl diff_month_blocks(r_date x, r_date y, r_dbl k, r_dbl esti
 
         estimate = estimate + r_dbl(unwrap(ratio) < 0.0 ? -1.0 : 1.0);
 
-        small_int_start = x.add<"months">(estimate * k, on_impossible_date);
-        big_int_end = x.add<"months">((estimate + r_dbl(1.0)) * k, on_impossible_date);
+        small_int_start = x.add<"months">(estimate * k, on_impossible);
+        big_int_end = x.add<"months">((estimate + 1.0) * k, on_impossible);
 
         ratio = diff_days(small_int_start, y) / diff_days(small_int_start, big_int_end);
     }
@@ -523,7 +508,7 @@ inline constexpr r_dbl diff_month_blocks(r_date x, r_date y, r_dbl k, r_dbl esti
     return ratio.is_finite() ? estimate + ratio : r_dbl::na();
 }
 
-inline constexpr r_dbl diff_months(r_date x, r_date y, r_dbl k = r_dbl(1.0), bool fractional = true, roll on_impossible_date = roll::none) noexcept {
+inline constexpr r_dbl diff_months(r_date x, r_date y, r_dbl k = r_dbl(1.0), bool fractional = true, roll on_impossible = roll::none) noexcept {
 
     if (!k.is_finite() || unwrap(k) == 0.0){
         return ( y.days_since_epoch() - x.days_since_epoch() ) / k;
@@ -541,7 +526,7 @@ inline constexpr r_dbl diff_months(r_date x, r_date y, r_dbl k = r_dbl(1.0), boo
     r_int emd = y.day();
 
     // Approximate whole months between x and y
-    r_int whole_months = r_int(12) * (ey - sy) + (em - sm) - r_int(static_cast<int>(unwrap(emd) < unwrap(smd)));
+    r_int whole_months = r_int(12) * (ey - sy) + (em - sm) - r_int(static_cast<int>((emd < smd).is_true()));
 
     if (whole_months.is_na()){
         return r_dbl::na();
@@ -550,53 +535,63 @@ inline constexpr r_dbl diff_months(r_date x, r_date y, r_dbl k = r_dbl(1.0), boo
     r_dbl months = coerce_number<r_dbl>(whole_months);
 
     if (unwrap(k) != 1.0){
-        r_dbl exact_months = diff_month_blocks(x, y, r_dbl(1.0), months, true, on_impossible_date);
+        r_dbl exact_months = diff_month_blocks(x, y, r_dbl(1.0), months, true, on_impossible);
         if (!exact_months.is_na()){
             months = exact_months;
         }
     }
 
-    return diff_month_blocks(x, y, k, /*estimate = */ r_dbl(floor2(months / k)), fractional, on_impossible_date);
+    return diff_month_blocks(x, y, k, /*estimate = */ r_dbl(floor2(months / k)), fractional, on_impossible);
 }
 
 }
 
-template <string_literal Unit>
-inline constexpr r_dbl time_diff(r_date x, r_date y, r_dbl width = r_dbl(1.0), roll on_impossible_date = roll::none) noexcept {
+template <string_literal Unit, timeline Axis = timeline::automatic>
+inline constexpr r_dbl time_diff(r_date x, r_date y, double width = 1.0, roll on_impossible = roll::none) noexcept {
 
-    constexpr std::string_view unit = internal::normalised_unit<Unit>.view();
+    constexpr std::string_view unit = internal::normalised_time_unit<Unit>.view();
+    constexpr timeline time_axis = Axis == timeline::automatic ? internal::timeline_from_unit<Unit>() : Axis;
 
-    if constexpr (unit == "years") {
+    r_dbl w = r_dbl(width);
 
-        return internal::diff_months(x, y, width * r_dbl(12.0), true, on_impossible_date);
+    if constexpr (time_axis == timeline::stopwatch && (unit == "months" || unit == "years")) {
+
+        constexpr r_dbl unit_seconds = r_dbl(internal::average_seconds<Unit>());
+        constexpr r_dbl day_seconds = r_dbl(internal::average_seconds<"days">());
+
+        return (internal::diff_days(x, y) * day_seconds) / (w * unit_seconds);
+
+    } else if constexpr (unit == "years") {
+
+        return internal::diff_months(x, y, w * 12.0, true, on_impossible);
 
     } else if constexpr (unit == "months") {
 
-        return internal::diff_months(x, y, width, true, on_impossible_date);
+        return internal::diff_months(x, y, w, true, on_impossible);
 
     } else if constexpr (unit == "weeks"){
 
-        return internal::diff_days(x, y) / (r_dbl(7.0) * width);
+        return internal::diff_days(x, y) / (w * 7.0);
 
     } else if constexpr (unit == "days"){
 
         r_dbl out = internal::diff_days(x, y);
-        return unwrap(width) == 1.0 ? out : out / width;
-        
+        return width == 1.0 ? out : out / w;
+
     } else if constexpr (unit == "hours"){
 
-        r_dbl out = internal::diff_days(x, y) * r_dbl(24.0);
-        return unwrap(width) == 1.0 ? out : out / width;
+        r_dbl out = internal::diff_days(x, y) * 24.0;
+        return width == 1.0 ? out : out / w;
 
     } else if constexpr (unit == "minutes"){
 
-        r_dbl out = internal::diff_days(x, y) * r_dbl(1440.0);
-        return unwrap(width) == 1.0 ? out : out / width;
+        r_dbl out = internal::diff_days(x, y) * 1440.0;
+        return width == 1.0 ? out : out / w;
 
     } else { // Seconds
 
-        r_dbl out = internal::diff_days(x, y) * r_dbl(86400.0);
-        return unwrap(width) == 1.0 ? out : out / width;
+        r_dbl out = internal::diff_days(x, y) * 86400.0;
+        return width == 1.0 ? out : out / w;
 
     }
 }

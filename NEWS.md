@@ -1,3 +1,367 @@
+# cppally 1.3.0
+
+## Bug fixes
+
+- Fixed a bug where `str_paste()` and `str_collapse()` would garble latin1 
+strings (and native strings in a non-UTF-8 session) by copying their bytes 
+directly into a UTF-8 marked `r_str`. They are now translated to UTF-8 first.
+
+## Breaking changes
+
+- `roll` has been changed from an `enum` to an `enum class`. Values must be 
+qualified (e.g. `roll::away`) and will not implicitly convert to plain 
+integer types like `int`.
+
+- `r_psxct` is now timezone aware. Previously all date-times were treated 
+as UTC. Now date-times can be handled in other timezones (from IANA tzdb). 
+Any operation that requires a clock time (e.g. `hour()`) may return a different 
+result than before. 
+
+- A missing "tzone" attribute used to mean UTC, it now means the session timezone.
+
+- An unrecognised timezone now results in `NA` instead of being treated as UTC.
+
+## Other changes
+
+- Minimum R dependency has been lowered from R 4.5.0 to R 4.3.0.
+
+## New features
+
+- Timezone handling (see Timezones)
+
+- Registering functions with default arguments (see Default arguments)
+
+- Strings are now compared by their text across the API (see Encoding-aware strings)
+
+- New `r_date` and `r_psxct` member `quarter()`
+
+- New function `floor_div()` to mimic R's `%/%` operator
+
+## Improvements
+
+- `cpp_source()` now runs `[[cppally::init]]` calls when the code is loaded.
+
+- Better `NaN` preservation in double arithmetic, e.g. `r_dbl::nan() / 2` = `r_dbl::nan()`
+
+- The year/month/day/hour/minute/second constructor for `r_psxct()` now defaults 
+hour, minute and second to 0. E.g. `r_psxct(2026, 1, 1)` is 2026-01-01 00:00:00 UTC.
+
+## Timezones
+
+cppally now supports timezone handling with date-times (`r_psxct`).
+
+### Timezone data
+
+The IANA timezone database 2026f is embedded and compressed in `tzdata.h`.
+Each cppally version ships with a **fixed** IANA timezone database, which 
+may differ from R's, though in practice this is unlikely to matter.
+
+Newer timezone database versions may be released with newer versions of cppally.
+
+### Opting out of the timezone database
+
+Packages that do not need date-times or only need UTC can opt out with `cppally::use_without_tzdb()`, a 
+function that defines the `CPPALLY_WITHOUT_TZDB` flag. This can speed up 
+compilation and reduce binary sizes. With this flag enabled, everything works the same
+except for non-UTC clock times, e.g. `hour()` on an `r_psxct` with 
+timezone `"Europe/London"` returns `NA`.
+
+### Ambiguous and non-existent clock times
+
+Ambiguous and non-existent clock times produce `NA` by default (except when rounding). 
+Specify a `roll` option to either `on_impossible` or `on_ambiguous` to handle
+these.
+
+New option `roll::boundary` that rolls to the start of the interval after 
+the transition (start of next month or new UTC offset). 
+
+For example, `r_psxct(2026, 1, 30, 12, 0, 0).add<"months">(1, roll::boundary)` (30 Jan noon) returns 
+`r_psxct(2026, 3, 1, 0, 0, 0)` (1 Mar midnight), whereas 
+`r_psxct(2026, 1, 30, 12, 0, 0).add<"months">(1, roll::forward)` returns 
+`r_psxct(2026, 3, 1, 12, 0, 0)` (1 Mar noon), preserving the time of day.
+
+New option `roll::offset` that uses the original date-time's UTC offset to resolve 
+ambiguous and non-existent date-times. For example, consider calling `using_clock()` with 
+`on_ambiguous = roll::offset` on a date-time with offset BST. If the operation 
+lands in an ambiguous DST overlap, `roll::offset` resolves to the BST reading of that clock time.
+Likewise if the date-time started in GMT and the clock operation landed in the overlap, it resolves to 
+the GMT reading. If neither side of the overlap contains the original offset, then `NA` is returned.
+
+### Rounding date-times
+
+`floor()`, `ceiling()` and `round()` always round the clock time. 
+Ambiguous and non-existent times are handled automatically, so `NA` is **not returned** in 
+these cases.
+
+- In a gap (non-existent date-time): roll to the transition boundary.
+- In an overlap (ambiguous date-time): sub-day units (smaller than a day) 
+keep the UTC offset of the pre-rounded date-time. Days and larger units use the first occurrence.
+
+```cpp
+// Clocks go back at 2AM BST, so 1am happens twice that day
+r_psxct first_130 = r_psxct(2024, 10, 27, 0, 30, 0.0).with_tzone("Europe/London");  // 01:30 BST
+r_psxct second_130 = r_psxct(2024, 10, 27, 1, 30, 0.0).with_tzone("Europe/London"); // 01:30 GMT
+
+first_130.floor<"hours">()  // 2024-10-27 01:00:00 BST
+second_130.floor<"hours">() // 2024-10-27 01:00:00 GMT
+
+// Havana's clocks go back an hour at 01:00 CDT, so midnight happens twice that day
+r_psxct havana_noon = r_psxct(2024, 11, 3, 17, 0, 0.0).with_tzone("America/Havana"); // 12:00 CST
+havana_noon.floor<"days">() // 2024-11-03 00:00:00 CDT, the first midnight
+```
+
+### New `r_psxct` members
+
+- `tzone()` - Returns the timezone as a C string (`const char*`)
+- `is_utc()` - Returns whether the timezone is UTC
+- `utc_offset()` - Returns the UTC offset in seconds
+- `offset_abbrev()` - Returns the abbreviation of the UTC offset in effect (e.g. BST, GMT, etc.)
+- `with_tzone()` - Same UTC time, new timezone
+- `replace_tzone()` - Same clock time, new timezone (usually a different UTC time)
+- `using_clock()` - Apply a function to the clock time
+- `session_tzone()` - Current session timezone
+- `is_valid_tzone()` - Checks if timezone is valid
+- `is_dst()` - Checks if the date-time is in Daylight Saving Time
+
+### `timeline`
+
+New `enum class timeline`, an optional template argument of `add<>` and `time_diff<>`, 
+with three options:
+
+- `timeline::automatic`: Chooses `stopwatch` (seconds-based) for sub-day units, otherwise `clock` (clock time)
+- `timeline::clock`: Uses clock time for time arithmetic, which sometimes produces ambiguous or non-existent results
+- `timeline::stopwatch`: Shifts date-times by elapsed seconds, avoiding ambiguous and non-existent results. 
+Units have a fixed number of seconds (e.g. months are 2629746 seconds).
+
+`timeline::automatic` is the default and doesn't need to be specified.
+
+```cpp
+x.add<"hours">(1)   // time moves forward by 3600 seconds
+x.add<"months">(1)  // clock moves forward by 1 month
+```
+
+`timeline` options can be specified to override the default if wanted.
+
+```cpp
+x.add<"hours", timeline::clock>(1);              // clock moves forward 1 hour
+x.add<"hours", timeline::stopwatch>(1)           // time moves forward by 3600 seconds
+
+x.add<"months", timeline::clock>(1)              // clock moves forward 1 month
+x.add<"months", timeline::stopwatch>(1)          // time moves forward by 2629746 seconds
+```
+
+This distinction mostly matters at DST transitions, like when the clocks move forward:
+
+```cpp
+// Clocks go forward at 1AM, from GMT to BST
+r_psxct before_gap(2024, 3, 31, 0, 30, 0.0, "Europe/London");
+
+before_gap.add<"hours", timeline::stopwatch>(1) // 2024-03-31 02:30:00 BST
+before_gap.add<"hours", timeline::clock>(1)     // NA because 2024-03-31 01:30:00 doesn't exist
+```
+
+or backward:
+
+```cpp
+// Clocks go backward at 2AM, from BST to GMT
+r_psxct before_overlap(2024, 10, 27, 0, 30, 0.0, "Europe/London");
+
+before_overlap.add<"hours", timeline::stopwatch>(1) // 2024-10-27 01:30:00 BST
+before_overlap.add<"hours", timeline::stopwatch>(2) // 2024-10-27 01:30:00 GMT
+before_overlap.add<"hours", timeline::clock>(1)     // NA because 2024-10-27 01:30:00 is ambiguous
+```
+
+Impossible and ambiguous date-times can be handled by choosing a `roll` option.
+
+```cpp
+before_gap.add<"hours", timeline::clock>(1, /*on_impossible=*/ roll::forward, /*on_ambiguous=*/ roll::forward); // 2024-03-31 02:30:00 BST
+before_gap.add<"hours", timeline::clock>(1, /*on_impossible=*/ roll::backward, /*on_ambiguous=*/ roll::backward); // 2024-03-31 00:30:00 GMT
+```
+
+The `stopwatch` option always uses seconds, so time units are expressed as an average number of seconds based on the Gregorian calendar. 
+This results in years and months being 31556952 and 31556952/12 seconds long respectively.
+
+```cpp
+r_psxct year_start(2026, 1, 1, 0, 0, 0);
+year_start.add<"years">(1);                          // 2027-01-01 UTC
+year_start.add<"years", timeline::stopwatch>(1);     // 2027-01-01 05:49:12 UTC
+```
+
+Users of the R package lubridate might be surprised to find a small difference in the number of 
+seconds in an average month. A lubridate duration month `lubridate::dmonths(1)` is 2629800 seconds 
+whereas a cppally stopwatch month is 2629746 seconds. 
+lubridate uses the Julian calendar (365.25 days/year) for `dmonths()` and `dyears()`, 
+whereas cppally uses the Gregorian calendar (365.2425 days/year), 
+which also matches `std::chrono::months` and `std::chrono::years`.
+
+### Date-time comparisons
+
+`==` and `identical()` compare UTC time as before, so an `r_psxct` in one 
+timezone is identical to an `r_psxct` in a different timezone, 
+provided they have the same UTC time.
+
+### Core attributes
+
+- New `r_vec` member `copy_core_attrs_from`. This copies the attributes of 
+a vector that make up its identity. Currently, this is "tzone" for date-time vectors (`r_vec<r_psxct>`), 
+and "class" for Date vectors (`r_vec<r_date>`), date-time vectors (`r_vec<r_psxct>`), 
+and 64-bit integer vectors (`r_vec<r_int64>`). Since class is fixed by the C++ type, 
+in practice this only copies "tzone" between date-time vectors. For all other types 
+it's a no-op, making it safe to call in generic code.
+
+## Default arguments
+
+Registering C++ functions to R with default arguments is now supported.
+
+```cpp
+#include <cppally.hpp>
+using namespace cppally;
+
+[[cppally::register]]
+r_dbl cpp_sum(r_vec<r_dbl> x, bool na_rm = true){
+  return sum(x, /*na_rm=*/ na_rm);
+}
+```
+
+Generated R function
+
+```r
+cpp_sum
+function(x, na_rm = TRUE) {
+  .Call(`_mypkg_cpp_sum`, x, na_rm)
+}
+```
+
+This is useful because the generated R function already has the `na_rm` default 
+value as part of the signature, so we don't have to go through the hassle of 
+writing an extra wrapper on top to have that default argument.
+
+```r
+cpp_sum(c(1, NA, 2, 3)) # na_rm = TRUE by default
+[1] 6
+cpp_sum(c(1, NA, 2, 3), na_rm = FALSE)
+[1] NA
+```
+
+Many C++ constants can become R defaults, including `r_null`, 
+literals (logical, numeric, string), and `NA` values.
+
+```cpp
+[[cppally::register]]
+r_lgl foo(r_lgl x = r_lgl(true), bool y = false, r_lgl z = na<r_lgl>()){
+    return x || y || z;
+}
+[[cppally::register]]
+r_dbl bar(double x = 1, r_dbl y = r_dbl(-1)){
+    return x + y;
+}
+[[cppally::register]]
+r_str foobar(r_str x = r_str("default_string")){
+    return x;
+}
+```
+
+R-registered functions with R-mapped defaults
+
+```r
+foo
+function(x = TRUE, y = FALSE, z = NA) {
+  .Call(`_mypkg_foo`, x, y, z)
+}
+foo()
+[1] TRUE
+bar
+function(x = 1L, y = -1) {
+  .Call(`_mypkg_bar`, x, y)
+}
+bar()
+[1] 0
+foobar
+function(x = "default_string") {
+  .Call(`_mypkg_foobar`, x)
+}
+foobar()
+[1] "default_string"
+```
+
+Example with a more complicated default argument:
+
+```cpp
+[[cppally::register]]
+r_lgl eq(r_dbl x, r_dbl y, r_dbl tol = sqrt(r_limits<r_dbl>::epsilon())){
+  return abs(x - y) <= tol;
+}
+```
+
+If the default argument can't be mapped to an R equivalent, a small C++ routine is generated for it.
+
+```r
+eq
+function(x, y, tol = .Call(`_mypkg_eq_arg_tol`, cpp_default = "sqrt(r_limits<r_dbl>::epsilon())")) {
+  .Call(`_mypkg_eq`, x, y, tol)
+}
+```
+
+The default argument's C++ expression is captured in the `.Call()` signature as
+the `cpp_default` parameter: `cpp_default = "sqrt(r_limits<r_dbl>::epsilon())"`.
+This parameter is ignored by `.Call()` and only shows which C++ expression 
+will be evaluated to generate the default value.
+
+```r
+eq(2, sqrt(2)^2) # `tol = sqrt(.Machine$double.eps)` by default
+[1] TRUE
+```
+
+## Encoding-aware strings
+
+Strings are now compared by their text (like base R). This means that strings 
+containing the same text are now equal even if their bytes differ 
+(e.g. Latin-1 "é" vs UTF-8 "é").
+
+- New `enum` class `str_encoding` with values `native`, `utf8`, `latin1`, 
+`bytes` and `unsupported`.
+
+- `==`, `!=` and `identical()` now compare string text. Previously they 
+compared `CHARSXP` pointer addresses. This means that non-ASCII strings like 
+`"é"` will be considered equal, 
+whether they are encoded as Latin-1, native (unknown), or UTF-8.
+
+- `<`, `<=`, `>`, and `>=` compare string text using the C-locale after trying to 
+convert the text to UTF-8. Bytes-encoded strings are never converted to UTF-8, 
+so these are always ordered after non-bytes strings. Bytes-encoded strings 
+are compared to each other using their raw bytes.
+
+- New `r_str` member function `needs_utf8_translation()` which returns `true` 
+if `as_utf8()` were to perform a conversion if requested, i.e. it returns `true` 
+if the bytes would change upon UTF-8 conversion. 
+For ASCII and bytes-encoded strings this is always `false`.
+
+- New `r_str` member function `encoding()`.
+
+- New `r_str` member function `with_encoding()` which changes the 
+encoding label without changing the underlying raw bytes.
+
+- New `r_str` member function `n_chars()` returns the number of characters 
+(Unicode code points). It returns `r_int::na()` (`NA_integer_`) 
+for `r_str::na()` (`NA_character_`). `n_chars()` errors for bytes-encoded strings.
+
+- The `r_str` constructor from `const char*` now takes an optional 
+`str_encoding`. The default is now explicitly `str_encoding::utf8` whereas before it 
+was implicit.
+
+- New `r_str` constructor from `std::string_view`.
+
+- The underlying hash function for `r_str`/`r_str_view` now hashes text. 
+Specifically it uses a pointer-based hash for ASCII strings (and `r_str::na()`), 
+and a text-based hash for everything else. 
+
+- Functions like `unique()`, `match()`, `make_groups()`, 
+and anything that uses hashing now treat strings with equal text as one unique value, 
+consistent with cppally's `r_str` operator `==`. On mixed-encoding strings, 
+this can give fewer unique values than before. 
+Unlike `base::unique()`, text is compared even in the presence of 
+bytes-encoded strings.
+
 # cppally 1.2.1
 
 - Fix CRAN check result vignette error related to a GC issue in 

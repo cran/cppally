@@ -41,12 +41,12 @@ not_cran <- function(){
  nzchar(Sys.getenv("CI")) || identical(Sys.getenv("NOT_CRAN"), "true") 
 }
 # Helpers to compile all examples in debug mode
-cpp_source <- function(..., code, debug = TRUE, env = parent.frame()){
+cpp_source <- function(..., code, debug = TRUE, tzdb = FALSE, env = parent.frame()){
   preamble <- c("#include <cppally.hpp>", "using namespace cppally;")
   code <- paste(c(preamble, code), collapse = "\n")
   tryCatch(
     cppally::cpp_source(
-      debug = debug, env = env, code = code, ...), 
+      debug = debug, tzdb = tzdb, env = env, code = code, ...), 
     error = function(e) {
       
       if (not_cran()){
@@ -56,8 +56,8 @@ cpp_source <- function(..., code, debug = TRUE, env = parent.frame()){
     }
   )
 }
-cpp_eval <- function(..., debug = TRUE, env = parent.frame()){
-    cppally::cpp_eval(debug = debug, env = env, ...)
+cpp_eval <- function(..., debug = TRUE, tzdb = FALSE, env = parent.frame()){
+    cppally::cpp_eval(debug = debug, tzdb = tzdb, env = env, ...)
 }
 
 # Helpers to source and display C++/R code
@@ -72,13 +72,13 @@ as_cpp_chunk <- function(x){
 }
 
 # Pre-register named single-line expressions so they can be referenced later
-register_single_exprs <- function(exprs, env = parent.frame(), ...){
+register_single_exprs <- function(exprs, env = parent.frame(), tzdb = FALSE, ...){
   if (is.null(names(exprs))){
     stop("`exprs` must be named")
   }
   compiled <- tryCatch({
     utils::getFromNamespace("source_single_exprs", "cppally")(
-      exprs, env = env, ...
+      exprs, env = env, tzdb = tzdb, ...
     )
     TRUE
   }, error = function(e) {
@@ -737,6 +737,65 @@ This will automatically add the necessary package content needed to start workin
 
 **Note:** We aim to integrate cppally registration into the `devtools` framework for ease-of-use.
 
+### Registering default arguments
+
+cppally supports registering functions with default arguments.
+
+```cpp
+[[cppally::register]]
+r_dbl cpp_sum(r_vec<r_dbl> x, bool na_rm = true){
+  return sum(x, /*na_rm=*/ na_rm);
+}
+```
+
+Generated R function
+
+```r
+cpp_sum
+function(x, na_rm = TRUE) {
+  .Call(`_mypkg_cpp_sum`, x, na_rm)
+}
+```
+
+This is useful because the generated R function already has the `na_rm` default 
+value as part of the signature, so we don't have to go through the hassle of 
+writing an extra wrapper on top to have that default argument.
+
+```r
+cpp_sum(c(1, NA, 2, 3)) # na_rm = TRUE by default
+[1] 6
+cpp_sum(c(1, NA, 2, 3), na_rm = FALSE)
+[1] NA
+```
+
+Example with a more complicated default argument:
+
+```cpp
+[[cppally::register]]
+r_lgl approx_equal(r_dbl x, r_dbl y, r_dbl tol = sqrt(r_limits<r_dbl>::epsilon())){
+  return abs(x - y) <= tol;
+}
+```
+
+If the default argument can't be mapped to an R equivalent, a small C++ routine is generated for it.
+
+```r
+approx_equal
+function(x, y, tol = .Call(`_mypkg_approx_equal_arg_tol`, cpp_default = "sqrt(r_limits<r_dbl>::epsilon())")) {
+  .Call(`_mypkg_approx_equal`, x, y, tol)
+}
+```
+
+The default argument's C++ expression is captured in the `.Call()` signature as
+the `cpp_default` parameter: `cpp_default = "sqrt(r_limits<r_dbl>::epsilon())"`.
+This parameter is ignored by `.Call()` and only shows which C++ expression 
+will be evaluated to generate the default value.
+
+```r
+approx_equal(2, sqrt(2)^2) # `tol = sqrt(.Machine$double.eps)` by default
+[1] TRUE
+```
+
 ### Registering `std::optional` arguments
 
 cppally supports optional arguments via `std::optional`.
@@ -755,6 +814,7 @@ r_vector<r_int> new_integers(int n, std::optional<r_int> fill){
 ```{r, include=FALSE}
 cppally::cpp_source(code = '
 #include <cppally/vector/r_vector.h>
+#include <cppally/aliases.h>
 using namespace cppally;
 
 [[cppally::register]]
@@ -766,7 +826,7 @@ r_vector<r_int> new_integers(int n, std::optional<r_int> fill){
   }
 }
                     ', 
-  debug = TRUE)
+  debug = TRUE, tzdb = FALSE)
 
 ```
 
@@ -1288,8 +1348,6 @@ as_cpp_chunk(examples[["get_time"]])
 get_today()
 get_now()
 ```
-
-**Note:** `r_psxct` currently only supports UTC and no other time-zones.
 
 #### Adding days, months, and years
 
